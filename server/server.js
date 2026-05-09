@@ -3,37 +3,33 @@ const WebSocket = require("ws");
 const PORT = process.env.PORT || 3000;
 const wss = new WebSocket.Server({ port: PORT });
 
-// roomId -> Set(ws)
 const rooms = new Map();
 
-function joinRoom(roomId, ws) {
-    if (!rooms.has(roomId)) {
-        rooms.set(roomId, new Set());
-    }
-
-    rooms.get(roomId).add(ws);
-    ws.room = roomId;
+function join(room, ws) {
+    if (!rooms.has(room)) rooms.set(room, new Set());
+    rooms.get(room).add(ws);
+    ws.room = room;
 }
 
-function leaveRoom(ws) {
-    const roomId = ws.room;
-    if (!roomId) return;
-
-    const room = rooms.get(roomId);
+function leave(ws) {
+    const room = ws.room;
     if (!room) return;
 
-    room.delete(ws);
+    const clients = rooms.get(room);
+    if (!clients) return;
 
-    if (room.size === 0) {
-        rooms.delete(roomId);
+    clients.delete(ws);
+
+    if (clients.size === 0) {
+        rooms.delete(room);
     }
 }
 
-function broadcast(roomId, sender, data) {
-    const room = rooms.get(roomId);
-    if (!room) return;
+function broadcast(room, sender, data) {
+    const clients = rooms.get(room);
+    if (!clients) return;
 
-    for (const client of room) {
+    for (const client of clients) {
         if (client !== sender && client.readyState === WebSocket.OPEN) {
             client.send(JSON.stringify(data));
         }
@@ -48,32 +44,30 @@ wss.on("connection", (ws) => {
 
         try {
             data = JSON.parse(msg);
-        } catch (e) {
+        } catch {
             return;
         }
 
-        switch (data.type) {
-            case "join":
-                if (!data.room) return;
-                joinRoom(data.room, ws);
-                console.log(`User joined room: ${data.room}`);
-                break;
+        if (data.type === "join") {
+            join(data.room, ws);
+            console.log("Joined room:", data.room);
+            return;
+        }
 
-            case "offer":
-            case "answer":
-            case "ice":
-                if (!ws.room) return;
-                broadcast(ws.room, ws, data);
-                break;
+        if (!ws.room) return;
 
-            default:
-                break;
+        if (
+            data.type === "offer" ||
+            data.type === "answer" ||
+            data.type === "ice"
+        ) {
+            broadcast(ws.room, ws, data);
         }
     });
 
     ws.on("close", () => {
-        leaveRoom(ws);
+        leave(ws);
     });
 });
 
-console.log(`🚀 Signaling server running on port ${PORT}`);
+console.log("Signaling server running on port " + PORT);
